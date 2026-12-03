@@ -187,6 +187,7 @@
         <div id="sidebar-header">
             <input type="text" id="root-path-input" value="/" title="Digite a pasta e aperte Enter">
             <button onclick="document.getElementById('input-arquivos').click()" title="Enviar arquivos para esta pasta">📤</button>
+            <button id="btn-ocultos" onclick="alternarOcultos()" title="Mostrar arquivos ocultos (.algo)">👁</button>
             <button onclick="mudarRaiz()" title="Atualizar">🔄</button>
             <input type="file" id="input-arquivos" multiple hidden>
         </div>
@@ -491,6 +492,20 @@
             if (e.key === 'Enter') mudarRaiz();
         });
 
+        let mostrarOcultos = localStorage.getItem('picoide-ocultos') === '1';
+        function pintarBotaoOcultos() {
+            const b = document.getElementById('btn-ocultos');
+            b.style.opacity = mostrarOcultos ? '1' : '0.45';
+            b.title = mostrarOcultos ? 'Esconder arquivos ocultos (.algo)' : 'Mostrar arquivos ocultos (.algo)';
+        }
+        function alternarOcultos() {
+            mostrarOcultos = !mostrarOcultos;
+            localStorage.setItem('picoide-ocultos', mostrarOcultos ? '1' : '0');
+            pintarBotaoOcultos();
+            mudarRaiz();
+        }
+        document.addEventListener('DOMContentLoaded', pintarBotaoOcultos);
+
         async function carregarArquivos(caminho, elementoPai) {
             // Evita o texto "Carregando" na raiz para não piscar a tela no auto-update
             if (elementoPai.id === 'file-list' && elementoPai.innerHTML === '') {
@@ -498,13 +513,16 @@
             }
             
             const res = await fetch(url(`api/files?path=${encodeURIComponent(caminho)}`));
-            const files = await res.json();
+            const todos = await res.json();
+            // Arquivos e pastas que começam com "." ficam escondidos, a menos
+            // que o usuário peça (botão 👁, lembrado no navegador).
+            const files = mostrarOcultos ? todos : todos.filter(f => !f.name.startsWith('.'));
 
             // Guarda os nomes da pasta aberta para o upload conseguir avisar
             // antes de sobrescrever algo.
             if (elementoPai.id === 'file-list') {
                 nomesNaPasta.clear();
-                files.forEach(f => { if (!f.is_dir) nomesNaPasta.add(f.name); });
+                todos.forEach(f => { if (!f.is_dir) nomesNaPasta.add(f.name); });
             }
 
             // O que a árvore mostra é só nome e se é pasta, então isto resume
