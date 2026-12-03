@@ -55,7 +55,7 @@ jobs:
             sufixo: .exe
           - nome: win32
             alvo: i686-pc-windows-gnu
-            padrao_file: 'PE32 executable.*Intel 80386'
+            padrao_file: 'PE32 executable.*Intel (80386|i386)'
             qemu: skip
             sufixo: .exe
     steps:
@@ -121,13 +121,18 @@ jobs:
             exit 0
           fi
 
+          EMU=""
           if [ -n "${{ matrix.qemu }}" ]; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq qemu-user-static
+            # Ubuntu novo não tem mais qemu-user-static: o qemu-user já traz
+            # o emulador (sem o sufixo -static). Aceita qualquer um dos dois.
+            sudo apt-get install -y -qq qemu-user-static || sudo apt-get install -y -qq qemu-user
+            EMU=$(command -v "${{ matrix.qemu }}" || command -v "$(echo "${{ matrix.qemu }}" | sed 's/-static$//')")
+            echo "Emulador: $EMU"
           fi
 
           # Emulação só onde a arquitetura não é a do runner; o amd64 roda nativo.
-          ${{ matrix.qemu }} ./"$SAIDA" &
+          $EMU ./"$SAIDA" &
           SERVIDOR=$!
 
           morre() {
