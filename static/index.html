@@ -158,6 +158,8 @@
             #btn-baixar-atual, #btn-salvar { min-height: 34px; padding: 5px 8px; }
             .CodeMirror { font-size: 16px; }
             .terminal { padding: 6px; }
+            /* Quem rola é o JS; sem isto o navegador toma o gesto (e recarrega a página). */
+            .terminal-tela { touch-action: none; }
             .barra-abas { min-height: 36px; }
             #mobile-pager { display: flex; position: fixed; z-index: 20; left: 50%;
                 bottom: calc(48px + var(--teclado-virtual) + env(safe-area-inset-bottom)); transform: translateX(-50%);
@@ -1635,8 +1637,87 @@
                 }
             });
 
+            ligarRolagemPorToque(term, tela);
             conectar(t);
             return t;
+        }
+
+        // O xterm só rola com o dedo o próprio scrollback. Programa de tela
+        // cheia (Claude, less, vim) não tem scrollback e costuma capturar o
+        // mouse; nesse caso o xterm ignora o toque. Aqui o arrasto vertical
+        // vira roda do mouse, que esses programas já sabem tratar.
+        function ligarRolagemPorToque(term, tela) {
+            let toque = null;
+            let inercia = 0;
+            const programaCuidaDaRolagem = () =>
+                term.modes.mouseTrackingMode !== 'none' || term.buffer.active.type === 'alternate';
+            const alturaLinha = () =>
+                (tela.querySelector('.xterm-screen').clientHeight / term.rows) || 17;
+
+            // Um evento por linha: no modo mouse, cada evento vale um só passo
+            // da roda, qualquer que seja o tamanho do delta.
+            function rolar(g, dy) {
+                g.resto += dy;
+                const altura = alturaLinha();
+                const linhas = Math.trunc(g.resto / altura);
+                g.resto -= linhas * altura;
+                for (let i = 0; i < Math.abs(linhas); i++) {
+                    term.element.dispatchEvent(new WheelEvent('wheel', {
+                        deltaY: Math.sign(linhas), deltaMode: WheelEvent.DOM_DELTA_LINE,
+                        clientX: g.x0, clientY: g.y0, bubbles: true, cancelable: true
+                    }));
+                }
+            }
+
+            tela.addEventListener('touchstart', e => {
+                cancelAnimationFrame(inercia);
+                toque = null;
+                if (e.touches.length !== 1 || !programaCuidaDaRolagem()) return;
+                const p = e.touches[0];
+                toque = { x0: p.clientX, y0: p.clientY, y: p.clientY, quando: e.timeStamp,
+                          resto: 0, velocidade: 0, eixo: null };
+            }, { capture: true, passive: true });
+
+            tela.addEventListener('touchmove', e => {
+                if (!toque) return;
+                if (e.touches.length !== 1) { toque = null; return; }
+                const p = e.touches[0];
+                if (!toque.eixo) {
+                    const dx = Math.abs(p.clientX - toque.x0);
+                    const dy = Math.abs(p.clientY - toque.y0);
+                    if (Math.max(dx, dy) < 8) return;
+                    // Na horizontal o gesto é o de trocar de tela.
+                    toque.eixo = dy >= dx ? 'y' : 'x';
+                }
+                if (toque.eixo !== 'y') return;
+                e.preventDefault();
+                e.stopPropagation();
+                const dy = toque.y - p.clientY;
+                const dt = Math.max(1, e.timeStamp - toque.quando);
+                toque.velocidade = 0.6 * (dy / dt) + 0.4 * toque.velocidade;
+                toque.y = p.clientY;
+                toque.quando = e.timeStamp;
+                rolar(toque, dy);
+            }, { capture: true, passive: false });
+
+            tela.addEventListener('touchend', e => {
+                const g = toque;
+                toque = null;
+                // Dedo parado antes de soltar não é arremesso.
+                if (!g || g.eixo !== 'y' || e.timeStamp - g.quando > 60) return;
+                let antes = performance.now();
+                const passo = agora => {
+                    const dt = Math.min(50, agora - antes);
+                    antes = agora;
+                    g.velocidade *= Math.exp(-dt / 325);
+                    if (Math.abs(g.velocidade) < 0.05 || !programaCuidaDaRolagem()) return;
+                    rolar(g, g.velocidade * dt);
+                    inercia = requestAnimationFrame(passo);
+                };
+                inercia = requestAnimationFrame(passo);
+            }, { capture: true, passive: true });
+
+            tela.addEventListener('touchcancel', () => { toque = null; }, { capture: true, passive: true });
         }
 
         // --- TECLAS EXTRAS E GESTOS DE TELEFONE ---
