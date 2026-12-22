@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <title>picoIDE</title>
     <link rel="icon" type="image/svg+xml" href="icone.svg">
     
@@ -133,10 +133,14 @@
            editor à direita. O desktop continua exatamente com a grade acima. */
         #mobile-pager, #mobile-keybar { display: none; }
         @media (max-width: 700px) {
-            body { display: block; height: 100dvh; min-height: 100dvh; overflow: hidden;
+            /* As telas vizinhas ficam fora da vista, à direita e à esquerda. O
+               corte tem de ser no body: solto na página, ele a alarga, e o
+               navegador joga a barra de teclas para fora da tela. */
+            html { overflow: hidden; }
+            body { display: block; position: relative; height: 100dvh; min-height: 0; overflow: hidden;
                    --teclado-virtual: 0px; }
             #sidebar, #editor-container, #terminal-container {
-                position: absolute; inset: 0; z-index: 1; border: 0;
+                position: absolute; inset: 0 0 var(--teclado-virtual) 0; z-index: 1; border: 0;
                 transition: transform 190ms ease, opacity 190ms ease;
                 will-change: transform;
             }
@@ -161,14 +165,14 @@
             /* Quem rola é o JS; sem isto o navegador toma o gesto (e recarrega a página). */
             .terminal-tela { touch-action: none; }
             .barra-abas { min-height: 36px; }
-            #mobile-pager { display: flex; position: fixed; z-index: 20; left: 50%;
-                bottom: calc(48px + var(--teclado-virtual) + env(safe-area-inset-bottom)); transform: translateX(-50%);
-                border: 1px solid #555; border-radius: 16px; overflow: hidden; background: #252526;
-                box-shadow: 0 2px 10px #0008; }
-            #mobile-pager button { min-width: 38px; min-height: 30px; padding: 0 9px;
+            #mobile-pager { display: flex; position: fixed; z-index: 22; left: 0; width: 108px;
+                bottom: calc(var(--teclado-virtual) + env(safe-area-inset-bottom)); height: 42px;
+                background: #252526; border-top: 1px solid #444; border-right: 1px solid #555;
+                box-sizing: border-box; }
+            #mobile-pager button { flex: 1; padding: 0;
                 color: #ccc; background: transparent; border: 0; font-size: 15px; }
             #mobile-pager button.ativo { color: #fff; background: #0e639c; }
-            #mobile-keybar { display: flex; position: fixed; z-index: 21; left: 0; right: 0;
+            #mobile-keybar { display: flex; position: fixed; z-index: 21; left: 108px; right: 0;
                 bottom: calc(var(--teclado-virtual) + env(safe-area-inset-bottom)); height: 42px;
                 align-items: center; gap: 4px; padding: 3px 5px; overflow-x: auto;
                 background: #252526; border-top: 1px solid #444; box-sizing: border-box;
@@ -220,9 +224,9 @@
     <div id="fantasma-aba"></div>
     <div id="indicador-solta"></div>
     <div id="mobile-pager" aria-label="Trocar de tela">
-        <button data-tela="files" title="Arquivos">Arquivos</button>
-        <button data-tela="terminal" title="Terminal">Terminal</button>
-        <button data-tela="editor" title="Editor">Editor</button>
+        <button data-tela="files" title="Arquivos">📁</button>
+        <button data-tela="terminal" title="Terminal">&gt;_</button>
+        <button data-tela="editor" title="Editor">✏️</button>
     </div>
     <div id="mobile-keybar" aria-label="Teclas extras para programação"></div>
 
@@ -1616,7 +1620,7 @@
                 return false;
             });
 
-            term.onData(data => {
+            const aoDigitar = data => {
                 if (t.encerrado) {
                     // Enter (ou qualquer tecla) reabre a sessão sob demanda.
                     t.encerrado = false;
@@ -1635,11 +1639,54 @@
                         }, 500);
                     }
                 }
-            });
+            };
+            term.onData(aoDigitar);
+            ligarDigitacaoAoVivo(term, tela, aoDigitar);
 
             ligarRolagemPorToque(term, tela);
             conectar(t);
             return t;
+        }
+
+        // O teclado do Android compõe a palavra inteira antes de entregá-la, e o
+        // xterm só a envia no fim: quem digita não vê nada até o espaço. Aqui
+        // cada edição do campo oculto vai na hora: compara-se o texto antes e
+        // depois, apaga-se o que mudou e manda-se o resto. Isso cobre também
+        // a autocorreção e as sugestões, que reescrevem o que já foi enviado.
+        function ligarDigitacaoAoVivo(term, tela, enviar) {
+            const campo = term.textarea;
+            const toque = window.matchMedia('(pointer: coarse)');
+            let antes = '';
+            let teclaReal = false;
+            const meu = e => e.target === campo && toque.matches;
+
+            tela.addEventListener('keydown', e => {
+                if (!meu(e)) return;
+                teclaReal = e.keyCode !== 229;
+                if (!teclaReal) { e.stopPropagation(); return; }
+                // Enter, setas etc. seguem pelo xterm e movem o cursor: o que
+                // estava no campo deixa de servir de base para comparação.
+                if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) campo.value = '';
+            }, true);
+            tela.addEventListener('keyup', e => { if (meu(e)) teclaReal = false; }, true);
+            ['compositionstart', 'compositionupdate', 'compositionend'].forEach(tipo =>
+                tela.addEventListener(tipo, e => { if (meu(e)) e.stopPropagation(); }, true));
+
+            tela.addEventListener('beforeinput', e => { if (meu(e)) antes = campo.value; }, true);
+            tela.addEventListener('input', e => {
+                if (!meu(e) || (teclaReal && !e.isComposing)) return;
+                e.stopPropagation();
+                const velho = Array.from(antes);
+                const novo = Array.from(campo.value);
+                antes = campo.value;
+                let i = 0;
+                while (i < velho.length && i < novo.length && velho[i] === novo[i]) i++;
+                const texto = '\x7f'.repeat(velho.length - i) + novo.slice(i).join('').replace(/\n/g, '\r');
+                if (campo.value.includes('\n')) campo.value = '';
+                if (!texto) return;
+                term.scrollToBottom();
+                enviar(texto);
+            }, true);
         }
 
         // O xterm só rola com o dedo o próprio scrollback. Programa de tela
@@ -1734,6 +1781,7 @@
             const t = terminalEmFoco();
             if (!t) return;
             t.term.focus();
+            t.term.textarea.value = '';
             if (t.encerrado) {
                 t.encerrado = false;
                 conectar(t);
@@ -1808,9 +1856,15 @@
         function ajustarTecladoVirtual() {
             if (!estaNoMovel() || !window.visualViewport) return;
             const vv = window.visualViewport;
-            const coberto = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-            document.body.style.setProperty('--teclado-virtual', coberto + 'px');
+            const coberto = Math.max(0, Math.round(
+                document.documentElement.clientHeight - vv.height * vv.scale - vv.offsetTop));
+            const valor = coberto + 'px';
+            if (document.body.style.getPropertyValue('--teclado-virtual') === valor) return;
+            document.body.style.setProperty('--teclado-virtual', valor);
+            // O terminal encolhe junto, senão a linha digitada fica atrás do teclado.
+            ajustarVisiveis({ avisarShell: true });
         }
+        window.addEventListener('resize', ajustarTecladoVirtual);
         if (window.visualViewport) {
             window.visualViewport.addEventListener('resize', ajustarTecladoVirtual);
             window.visualViewport.addEventListener('scroll', ajustarTecladoVirtual);
